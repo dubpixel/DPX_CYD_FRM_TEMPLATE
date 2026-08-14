@@ -1,0 +1,200 @@
+# dpx Agent Workflow & Documentation Standards - v1d6
+
+This document provides operational directives for AI coding assistants working on this project.
+
+---
+
+## PROJECT: CYD PlatformIO Starter Template
+
+**Purpose:** A production-ready, fully-commented starter template for the Sunton ESP32-2432S028
+"Cheap Yellow Display" (CYD). Pre-solves every known display, touch, and build gotcha so new
+projects build clean on the first try. Fork this, add your application logic.
+
+**Version File:** `VERSION` (root directory)
+**Build system:** PlatformIO — run from the project root (same directory as `platformio.ini`).
+
+### Hardware Target
+
+**Sunton ESP32-2432S028R / ESP32-2432S028Rv2 ("Cheap Yellow Display")**
+
+| Spec | Value |
+|------|-------|
+| MCU | ESP32-WROOM-32, 240 MHz dual-core |
+| Display | 240×320 ST7789 or ILI9341, SPI (VSPI) |
+| Touch | XPT2046 resistive, own HSPI bus |
+| Flash | 4 MB (huge_app.csv: 3 MB app / 1 MB SPIFFS) |
+| RAM | ~200 KB usable |
+
+### Variant Matrix
+
+The same board number ships with different display ICs and occasionally a different
+backlight pin. Pick the right PlatformIO environment before flashing:
+
+| Environment | Driver | BL pin | When to use |
+|-------------|--------|--------|-------------|
+| `cyd_st7789` _(default)_ | ST7789 | GPIO 21 | Most units sold 2024+ |
+| `cyd_ili9341` | ILI9341_2 | GPIO 21 | Pre-2024 / older boards |
+| `cyd_st7789_bl27` | ST7789 | GPIO 27 | Some "2USB" / R2 variants |
+| `cyd_ili9341_bl27` | ILI9341_2 | GPIO 27 | Older "2USB" / R2 variants |
+
+**Don't know which you have?** Flash `cyd_st7789` and run the boot diagnostic (four quadrants).
+Clean edges = right driver. Corruption band on right/bottom = swap to `cyd_ili9341`.
+
+### Project Structure
+
+```
+platformio.ini      Build config + all four variant environments
+VERSION             Semantic version (single line, e.g. "0.1.0")
+include/
+  config.h          All GPIO pins and dimension constants
+  display.h         Public API for display + touch (fully doc-commented)
+src/
+  main.cpp          setup() / loop() — thin orchestrator, nothing else
+  display.cpp       TFT_eSPI + XPT2046 implementation
+  spiffs.c          TFT_eSPI 2.5.33 linker stub (DO NOT DELETE)
+doc/
+  CHANGELOG.md      Version history
+README.md           User-facing docs and quick-start
+AGENTS.md           This file — agent directives and project context
+CLAUDE.md           Claude-specific entry point (@AGENTS.md)
+```
+
+### Common Operations
+
+```bash
+pio run                                  # build default env (cyd_st7789)
+pio run -e cyd_ili9341                   # build specific variant
+pio run -e cyd_st7789 --target upload    # build + flash
+pio device monitor                       # serial monitor, 115200 baud
+pio run --target clean                   # clean build cache
+```
+
+### Critical Gotchas — Pre-Solved in This Template
+
+Five traps that have cost real time. All pre-solved; do not undo the fixes.
+
+#### 1. Display IC is a coin flip (ST7789 vs ILI9341)
+Same part number ships with either IC. Cannot be identified by inspection.
+**Symptom of wrong driver:** corruption band on right/bottom edge.
+**Fix:** four build environments in platformio.ini — flash, look at edges, pick the right one.
+
+#### 2. Colour inversion is separate from the driver
+ST7789 has inversion ON by default; this panel needs it OFF.
+**Symptom:** every colour bit-flipped — black renders white, red renders cyan.
+**Fix:** `-DTFT_INVERSION_OFF` in all ST7789 envs (already set).
+
+#### 3. Touch is on its own SPI bus
+XPT2046 is on HSPI (pins 25/39/32/33), NOT on the display's VSPI.
+`touch.begin()` binds to VSPI silently; touch never works.
+**Fix:** `touch.begin(touchSPI)` with a separate `SPIClass touchSPI(HSPI)` (already done).
+
+#### 4. No rotation build flag
+`-DTFT_ROTATION` compiles clean and does nothing. Rotation is runtime only.
+**Fix:** `tft.setRotation(3); touch.setRotation(3);` in `displayInit()` (already set).
+
+#### 5. SPIFFS needs two independent fixes
+TFT_eSPI 2.5.33 needs SPIFFS headers at compile time AND a `SPIFFS` symbol at link time.
+**Fix:** SPIFFS include path in platformio.ini + `src/spiffs.c` stub. Both required.
+
+### GPIO Pin Reference
+
+| Function | GPIO | Bus | Notes |
+|----------|------|-----|-------|
+| Display CS | 15 | VSPI | |
+| Display DC | 2 | VSPI | |
+| Display RST | -1 | — | Tied to EN. Do not change. |
+| Display BL | 21 or 27 | PWM | Per variant — see platformio.ini |
+| Display MOSI | 13 | VSPI | |
+| Display SCLK | 14 | VSPI | |
+| Display MISO | 12 | VSPI | |
+| Touch SCLK | 25 | HSPI | Separate bus |
+| Touch MISO | 39 | HSPI | Input-only pin |
+| Touch MOSI | 32 | HSPI | |
+| Touch CS | 33 | HSPI | |
+| Touch IRQ | 36 | — | Input-only pin |
+
+### Expected Boot Output
+
+```
+=== BOOT START ===
+FW Version: 0.1.0
+[1/3] Display + Touch...
+[DISP] TFT init... [DISP] TFT OK
+[DISP] Backlight setup... [DISP] Backlight OK
+[DISP] Touch on own SPI (clk=25 miso=39 mosi=32 cs=33 irq=36)
+[DISP] Initialized
+  Display diagnostic running...  <-- four colour quadrants appear
+  Diagnostic OK
+[2/3] BLE...    (stub — fill in your code)
+[3/3] WiFi...   (stub — fill in your code)
+=== BOOT SUCCESS ===
+```
+
+---
+
+## 0. Mid-Session Issue Triage (MANDATORY)
+
+**Default: log it, don't fix it mid-session.**
+
+- If something broken or wanted comes up, file a GitHub issue and move on
+- Only fix immediately if you explicitly say *"fix this"* or *"fix it now"*
+- End of session: `gh issue create --repo <owner>/<repo> --title "..." --body "..."`
+
+## 1. Automatic Workflow (MANDATORY)
+
+### Branching Strategy
+
+**BEFORE starting ANY code changes:**
+
+1. Create a new branch from the default branch
+2. Never work directly on main/master
+
+| Type | Format | Example |
+|------|--------|---------|
+| New feature | `feature/brief-description` | `feature/ble-scanner` |
+| Bug fix | `fix/issue-description` | `fix/touch-calibration` |
+| Documentation | `docs/what-changed` | `docs/add-variant-notes` |
+
+### Version Bumping
+
+**BEFORE the first code change**, bump `VERSION` per semantic versioning:
+
+| Change | Bump | Example |
+|--------|------|---------|
+| Bug fix, docs | Patch | 0.1.0 → 0.1.1 |
+| New feature | Minor | 0.1.0 → 0.2.0 |
+| Breaking change | Major | 0.1.0 → 1.0.0 |
+
+### Pull Request Creation
+
+**AFTER completing the task**, create a PR:
+
+```markdown
+## Changes
+- [list of changes]
+
+## Testing
+- [how to verify]
+
+## User Prompt
+[verbatim original request]
+```
+
+**PR Title:** `[Component] Brief description`
+
+## 5. Core Principles
+
+- **No modifications to working code** unless explicitly requested
+- **Comprehensive commenting** — document WHY, not just WHAT
+- **Small, incremental changes** — one logical change per commit
+- **Stay focused** — complete the current task before suggesting next steps
+
+## 6. Documentation Standards
+
+- `README.md` — user-facing, how to USE; confirm changes with user before committing
+- `doc/CHANGELOG.md` — version history, keep updated automatically
+- `AGENTS.md` — update PROJECT section when architecture changes
+
+---
+
+*These standards ensure consistent, high-quality AI assistance across all Dubpixel projects.*
