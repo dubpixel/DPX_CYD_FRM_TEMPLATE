@@ -48,12 +48,15 @@ VERSION             Semantic version (single line, e.g. "0.1.0")
 include/
   config.h          All GPIO pins and dimension constants
   display.h         Public API for display + touch (fully doc-commented)
+  health.h          Heartbeat, heap reserve, network watchdog, deep reset
 src/
   main.cpp          setup() / loop() — thin orchestrator, nothing else
   display.cpp       TFT_eSPI + XPT2046 implementation
+  health.cpp        Runtime health (ported from DPX_CYD_TEMP 1.7.2-1.7.4)
   spiffs.c          TFT_eSPI 2.5.33 linker stub (DO NOT DELETE)
 doc/
   CHANGELOG.md      Version history
+  CYD_HARDWARE_NOTES.md  Board-level traps + onboard extras (speaker, LED, SD, LDR)
 README.md           User-facing docs and quick-start
 AGENTS.md           This file — agent directives and project context
 CLAUDE.md           Claude-specific entry point (@AGENTS.md)
@@ -69,9 +72,26 @@ pio device monitor                       # serial monitor, 115200 baud
 pio run --target clean                   # clean build cache
 ```
 
+**Windows: build from a short path.** The ESP32 toolchain blows past Windows'
+260-char path limit when the project lives somewhere deep (a Google Drive
+folder, OneDrive, `Documents\...\...`). Errors look like missing headers or
+`No such file or directory` on files that plainly exist. Copy or clone the
+project to something like `C:\pio\myproj` and build there.
+
+**Flashing must always be run in the foreground with full raw output visible** --
+never piped through `tail`/`grep`/`head`, never backgrounded, never summarized
+instead of shown. The user watches port detection, erase, write progress, and
+verify happen in real time. Check the upload port isn't already held open by a
+leftover `pio device monitor` from an earlier session before flashing. Never
+flash without the user explicitly asking for it in that message.
+
 ### Critical Gotchas — Pre-Solved in This Template
 
-Five traps that have cost real time. All pre-solved; do not undo the fixes.
+Six traps that have cost real time. All pre-solved; do not undo the fixes.
+Gotchas 7-12 below them are runtime lessons from keeping CYDs alive for weeks
+with BLE + Wi-Fi + TLS (DPX_CYD_TEMP); the template gives you the tools
+(`health.cpp`, constants in `config.h`) but you apply them when you add
+those stacks.
 
 #### 1. Display IC is a coin flip (ST7789 vs ILI9341)
 Same part number ships with either IC. Cannot be identified by inspection.
@@ -96,6 +116,88 @@ XPT2046 is on HSPI (pins 25/39/32/33), NOT on the display's VSPI.
 TFT_eSPI 2.5.33 needs SPIFFS headers at compile time AND a `SPIFFS` symbol at link time.
 **Fix:** SPIFFS include path in platformio.ini + `src/spiffs.c` stub. Both required.
 
+#### 6. The bare `espressif32` platform name can silently mean "no TLS"
+On a machine where that alias has been pointed at pioarduino's community
+fork — a real, common setup, not a misconfiguration — `platform = espressif32`
+with no owner/version resolves to Tasmota's arduino-esp32 2.0.18 mirror. That
+build has TLS/SSL compiled OUT of its mbedtls: not just `WiFiClientSecure`
+missing as a library, but `esp_tls`'s own `ssl_tls.c` etc. are empty objects
+in the prebuilt `.a`. No build flag or extra `-l` fixes it — the code isn't
+in the binary. Silent because it costs nothing until the first time a project
+adds HTTPS or MQTTS.
+**Symptom:** `WiFiClientSecure.h: No such file or directory`, or — if you
+work around that by calling `esp_tls` directly — a wall of `undefined
+reference to mbedtls_ssl_*` at link time that no amount of `-lmbedtls`
+resolves.
+**Fix:** `platform = platformio/espressif32 @ 6.5.0` (already set) — explicit
+owner+version, same Arduino-ESP32 2.x line already used here, real TLS
+included. Don't bump past 6.8.x without checking: 6.9+ moves to Arduino-ESP32
+3.x, a bigger jump that may need TFT_eSPI/library changes elsewhere.
+
+### Runtime Gotchas — Learned in the Field (DPX_CYD_TEMP 1.4 → 1.7.4)
+
+Every one of these took a unit off the network in production. None show up
+on the bench in the first hour.
+
+#### 7. NimBLE keeps every device it hears on the heap
+By default `NimBLEScan` keeps a heap-allocated `NimBLEAdvertisedDevice` for
+**every** advertiser in range (phones, watches, random-MAC junk) until the next
+scan. In a room with 50-90 BLE devices that is enough to make one allocation
+fail → uncaught `std::bad_alloc` in the NimBLE host task → `abort()`.
+Showed up as "drops off after N hours" for months.
+**Fix:** `scan->setMaxResults(0)` so each device is freed right after
+`onResult()`. Then go further: once you know an address isn't one of yours,
+`NimBLEDevice::addIgnored(addr)` — NimBLE checks the ignore list *before*
+allocating, so the alloc/free churn (which fragments the heap) stops too.
+Keep it a bounded ring (≈96) and evict with `removeIgnored()`; never ignore
+anything you might want (match on company ID / OUI conservatively).
+
+#### 8. Heap fragmentation kills TLS before free heap looks low
+A connected TLS session (`WiFiClientSecure`, MQTTS, HTTPS) holds **~35 KB** for
+its whole lifetime, and the handshake needs big contiguous buffers. A unit can
+show 45 KB free with no block over 12 KB, and `connect()` just fails.
+- **Log `maxblk`** (`ESP.getMaxAllocHeap()`), not just free heap. Falling
+  maxblk with flat free heap = fragmentation. The `[ALIVE]` heartbeat does this.
+- **Reserve early:** grab a block at boot (`HEAP_RESERVE_BYTES`), release it
+  right before `connect()`, re-grab on failure / session loss. `health.h`.
+- **One TLS client at a time.** Two concurrent sessions don't fit; pause MQTT
+  during any HTTPS fetch.
+- **Never build big `String`s in request handlers.** An 8 KB debug-log endpoint
+  that copied its buffer into a `String` dropped the low-water mark 11 KB per
+  request. Stream from the source buffer instead.
+
+#### 9. A wedged Wi-Fi radio survives `ESP.restart()`
+Seen live: associated to the AP, `WiFi.status() == WL_CONNECTED`, zero traffic
+(no ARP, all DNS fails). A watchdog `ESP.restart()` came back up in the same
+state; only a USB power cycle cleared it.
+**Fix:** `healthDeepReset()` — `esp_wifi_stop()` + `esp_wifi_deinit()` + 1 s
+deep sleep. And judge "online" by your app session (MQTT connected), not
+`WiFi.status()`.
+
+#### 10. Arm the watchdog from boot, not from first connect
+The first watchdog only armed after the unit had been online once, so a unit
+that booted wedged sat dark for 7 h. `healthUpdate()` also fires after
+`NET_WATCHDOG_BOOT_MS` if a network is configured and the unit has never got
+online. Never fires in AP/setup mode (`netConfigured = false`).
+
+#### 11. BLE and Wi-Fi share one radio
+Scan window near the interval = BLE holds the radio ~100% and Wi-Fi starves
+(web UI timeouts, STA drops). Keep window/interval ≈ 30%
+(`BLE_SCAN_WINDOW_UNITS` / `BLE_SCAN_INTERVAL_UNITS`) and back scanning right
+off while the softAP is up for setup (`BLE_SCAN_INTERVAL_AP_MS`).
+`NimBLEScan::isScanning()` has also been seen to stick `true` forever — give
+your scan loop its own watchdog (force-stop after duration + 5 s).
+
+#### 12. PubSubClient's 15 s keepalive is too short
+A busy `loop()` misses pings and the broker drops you every 15-70 min. Use
+`MQTT_KEEPALIVE_S` (60). Also set a socket timeout so a blocking `connect()`
+can't freeze the UI.
+
+**Observability that paid for itself:** the `[ALIVE]` heartbeat (uptime, heap,
+maxblk, min-ever), Wi-Fi details (RSSI, BSSID, channel, IP, gateway, DNS) on
+connect / disconnect / before any reset, the disconnect reason code, and the
+reset reason at boot. A `s` serial command for a full status dump.
+
 ### GPIO Pin Reference
 
 | Function | GPIO | Bus | Notes |
@@ -112,12 +214,18 @@ TFT_eSPI 2.5.33 needs SPIFFS headers at compile time AND a `SPIFFS` symbol at li
 | Touch MOSI | 32 | HSPI | |
 | Touch CS | 33 | HSPI | |
 | Touch IRQ | 36 | — | Input-only pin |
+| RGB LED | 4 / 16 / 17 | — | R/G/B, **active LOW** |
+| SD card CS | 5 | VSPI | Shares the display bus |
+| Speaker | 26 | DAC2 / LEDC | Onboard amp → 2-pin `SPEAK` JST |
+| LDR | 34 | ADC | Input-only |
 
 ### Expected Boot Output
 
 ```
 === BOOT START ===
-FW Version: 0.1.0
+FW Version: 0.2.0
+[HEALTH] reset reason: power-on
+[HEALTH] heap ...KB maxblk ...KB
 [1/3] Display + Touch...
 [DISP] TFT init... [DISP] TFT OK
 [DISP] Backlight setup... [DISP] Backlight OK
@@ -128,6 +236,7 @@ FW Version: 0.1.0
 [2/3] BLE...    (stub — fill in your code)
 [3/3] WiFi...   (stub — fill in your code)
 === BOOT SUCCESS ===
+[ALIVE] up 0:00:10  heap ...KB maxblk ...KB min ...KB  wifi off   <-- every 10 s
 ```
 
 ---
