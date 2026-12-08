@@ -69,9 +69,16 @@ pio device monitor                       # serial monitor, 115200 baud
 pio run --target clean                   # clean build cache
 ```
 
+**Flashing must always be run in the foreground with full raw output visible** --
+never piped through `tail`/`grep`/`head`, never backgrounded, never summarized
+instead of shown. The user watches port detection, erase, write progress, and
+verify happen in real time. Check the upload port isn't already held open by a
+leftover `pio device monitor` from an earlier session before flashing. Never
+flash without the user explicitly asking for it in that message.
+
 ### Critical Gotchas — Pre-Solved in This Template
 
-Five traps that have cost real time. All pre-solved; do not undo the fixes.
+Six traps that have cost real time. All pre-solved; do not undo the fixes.
 
 #### 1. Display IC is a coin flip (ST7789 vs ILI9341)
 Same part number ships with either IC. Cannot be identified by inspection.
@@ -95,6 +102,24 @@ XPT2046 is on HSPI (pins 25/39/32/33), NOT on the display's VSPI.
 #### 5. SPIFFS needs two independent fixes
 TFT_eSPI 2.5.33 needs SPIFFS headers at compile time AND a `SPIFFS` symbol at link time.
 **Fix:** SPIFFS include path in platformio.ini + `src/spiffs.c` stub. Both required.
+
+#### 6. The bare `espressif32` platform name can silently mean "no TLS"
+On a machine where that alias has been pointed at pioarduino's community
+fork — a real, common setup, not a misconfiguration — `platform = espressif32`
+with no owner/version resolves to Tasmota's arduino-esp32 2.0.18 mirror. That
+build has TLS/SSL compiled OUT of its mbedtls: not just `WiFiClientSecure`
+missing as a library, but `esp_tls`'s own `ssl_tls.c` etc. are empty objects
+in the prebuilt `.a`. No build flag or extra `-l` fixes it — the code isn't
+in the binary. Silent because it costs nothing until the first time a project
+adds HTTPS or MQTTS.
+**Symptom:** `WiFiClientSecure.h: No such file or directory`, or — if you
+work around that by calling `esp_tls` directly — a wall of `undefined
+reference to mbedtls_ssl_*` at link time that no amount of `-lmbedtls`
+resolves.
+**Fix:** `platform = platformio/espressif32 @ 6.5.0` (already set) — explicit
+owner+version, same Arduino-ESP32 2.x line already used here, real TLS
+included. Don't bump past 6.8.x without checking: 6.9+ moves to Arduino-ESP32
+3.x, a bigger jump that may need TFT_eSPI/library changes elsewhere.
 
 ### GPIO Pin Reference
 

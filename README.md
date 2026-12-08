@@ -1,8 +1,26 @@
 # CYD PlatformIO Template
 
-A **production-ready baseline template** for Cheap Yellow Display (CYD) projects featuring **display driver fixes**, **modular architecture**, and **stubs for BLE + WiFi stacks**.
+A **production-ready PlatformIO starter** for the Sunton ESP32-2432S028 "Cheap Yellow Display" (CYD) —
+display driver fixes, modular architecture, and BLE + WiFi stubs pre-wired. Builds clean on the first try.
 
-**Start here for new CYD projects.** All critical display configuration and driver workarounds are pre-applied, saving hours of debugging.
+**Fork this, add your application logic, ship.**
+
+---
+
+## Is This Your Board?
+
+The "Cheap Yellow Display" is the **Sunton ESP32-2432S028R** — a 2.8" 320×240 TFT touchscreen
+with an ESP32-WROOM-32 onboard, available for ~$10–15 shipped.
+
+Not sure if yours qualifies? Use the
+[CYD identification flowchart](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display#how-do-i-know-if-a-display-is-a-cyd)
+from the community repo.
+
+If you have a **different screen size** (1.9", 2.4", etc.) this template is a useful starting
+point but pin assignments and drivers will differ — check the
+[Variants page](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/main/Variants/README.md).
+
+---
 
 ## Read This First: The Two CYD Gotchas
 
@@ -55,13 +73,41 @@ It isn't. The XPT2046 has its own four pins (SCLK 25, MISO 39, MOSI 32, CS 33).
 - ✅ **No phantom rotation flag** — TFT_eSPI has no `-DTFT_ROTATION`; setting one
   compiles clean and does nothing. Rotation is runtime only (`setRotation()`).
 
+## Tool Setup (First Time Only)
+
+If you already have VS Code + PlatformIO, skip ahead.
+
+### 1. Install VS Code
+Download and install [Visual Studio Code](https://code.visualstudio.com/) for your platform.
+
+### 2. Install the PlatformIO Extension
+1. Open VS Code → click the **Extensions** icon (or `Ctrl+Shift+X` / `Cmd+Shift+X`)
+2. Search **PlatformIO IDE** → click **Install**
+3. Restart VS Code when prompted
+
+> PlatformIO handles the ESP32 toolchain and all libraries automatically — no separate Arduino IDE needed.
+
+### 3. Install the CH340 USB Driver
+The CYD uses a **CH340** USB-to-serial chip. Most systems detect it automatically.
+If the board doesn't show up as a serial port:
+- macOS / Linux: try [Sparkfun's CH340 guide](https://learn.sparkfun.com/tutorials/how-to-install-ch340-drivers/all)
+- Windows: same guide, driver install usually required
+
+> **USB cable:** The CYD needs a **data** cable, not a charge-only cable. If the board
+> doesn't enumerate, try a different cable before debugging anything else.
+
+---
+
 ## Quick Start
 
 ```bash
-# Copy template to new project
-cp -r CYD_template ~/my_cyd_project
-cd ~/my_cyd_project
+# Clone (or copy) the template
+git clone https://github.com/YOUR_USERNAME/dpx-cyd-template.git
+cd dpx-cyd-template
 ```
+
+Open in VS Code: `code .` or **File → Open Folder…** → select the folder containing `platformio.ini`.
+PlatformIO will download dependencies on first open (~1–2 min).
 
 **Pick your environment** (default is `cyd_st7789`; see variant table below if unsure):
 
@@ -258,12 +304,33 @@ in this template; this is for when you refactor it.
 - TFT_eSPI 2.5.33
 - macOS, Linux (Windows should work, untested)
 
-## Related Projects
+---
 
-- **Govee Display**: `../govee-cyd-pio/` (full BLE + web UI example)
-- **CYD Reference**: https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display
-- **TFT_eSPI Docs**: https://github.com/Bodmer/TFT_eSPI/wiki
+## Credits & Community
+
+This template is built on the groundwork laid by
+**[Brian Lough (@witnessmenow)](https://github.com/witnessmenow)** and the
+[ESP32-Cheap-Yellow-Display](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display)
+community — the definitive resource for CYD documentation, examples, and hardware info.
+
+If you're new to the CYD, start there:
+
+- 🗺 **[Is this a CYD? (flowchart)](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display#how-do-i-know-if-a-display-is-a-cyd)**
+- 📖 **[Getting started guide](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/main/SETUP.md)**
+- 🔌 **[Pin reference](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/main/PINS.md)**
+- 💡 **[Code examples](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/tree/main/Examples)**
+- 🔧 **[Hardware mods and add-ons](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/main/ADDONS.md)**
+- 💬 **[Discord](https://discord.gg/nnezpvq)**
+
+The display gotchas documented here (driver coin-flip, inversion, touch SPI bus,
+rotation flag, SPIFFS two-stage fix) were found the hard way on real hardware.
+
+### Also referenced
+- **TFT_eSPI**: https://github.com/Bodmer/TFT_eSPI/wiki
+- **Govee Display example** (full BLE + WiFi + web UI on CYD): see `govee-cyd-pio/`
+
+---
 
 ## License
 
-Use freely. Template derived from proven CYD community patterns.
+MIT — use freely, attribution appreciated but not required.
