@@ -141,6 +141,10 @@ pio device monitor
 - **Touch on its own HSPI bus** — wired correctly, with the trap documented in place
 - **Backlight PWM** — `displaySetBrightness(0..255)` on LEDC channel 0
 - **BLE + WiFi stubs** — call sites marked in `main.cpp`, deps listed below
+- **Runtime health** (`health.h/cpp`) — `[ALIVE]` heartbeat with heap *and*
+  largest free block, reset reason at boot, `s` status on serial, a network
+  watchdog that resets through deep sleep, a TLS heap reserve, optional nightly
+  reboot. Inert until you add networking; see "Staying Up for Weeks" below.
 
 ## Hardware Setup
 
@@ -171,6 +175,17 @@ pio device monitor
 If touch does nothing while the display is perfect, you are almost certainly on the
 display's bus — see gotcha #2 above.
 
+### Onboard extras
+
+| Peripheral | GPIO | Note |
+|---|---|---|
+| RGB LED | R 4, G 16, B 17 | **Active LOW.** Great liveness light. |
+| microSD | CS 5 | Shares the display's VSPI bus |
+| Speaker | 26 | Onboard class-D amp → 2-pin 1.25 mm `SPEAK` JST. GPIO 26 is DAC2, so `ledcWriteTone()` for beeps or `dacWrite()` for waveforms. Hold LOW when idle. |
+| LDR | 34 | Light sensor, input-only, `analogRead()` |
+
+All in `config.h`. More in [`doc/CYD_HARDWARE_NOTES.md`](doc/CYD_HARDWARE_NOTES.md).
+
 ## Adding BLE Stack
 
 To add Bluetooth Low Energy scanning (e.g., for Govee sensors):
@@ -184,8 +199,11 @@ To add Bluetooth Low Energy scanning (e.g., for Govee sensors):
 
 2. **Create `include/ble.h` and `src/ble.cpp`** with your decoder logic
 3. **Call `bleInit()` and `bleUpdate()`** from `main.cpp`
+4. **Before it ships:** `scan->setMaxResults(0)`, ~30% scan duty cycle
+   (`BLE_SCAN_WINDOW_UNITS` / `BLE_SCAN_INTERVAL_UNITS`), ignore-list adverts that
+   aren't yours, and a scan watchdog. Why: AGENTS.md gotchas 7 and 11.
 
-See `../firmware/platformio/govee-cyd-pio/src/ble_govee.cpp` for a full working example.
+See [DPX_CYD_TEMP](https://github.com/dubpixel/DPX_CYD_TEMP) `firmware/platformio/govee-cyd-pio/src/ble_govee.cpp` for a full working example.
 
 ## Adding WiFi + Web UI Stack
 
@@ -202,8 +220,27 @@ To add WiFi and a web configuration interface:
 
 2. **Create `include/webui.h` and `src/webui.cpp`** with AsyncWebServer handlers
 3. **Call `webuiInit()` and `webuiUpdate()`** from `main.cpp`
+4. **Feed the watchdog:** pass real `netConfigured` / `netOnline` into
+   `healthUpdate()` in `main.cpp`, and call `healthLogWifi()` on connect/disconnect.
 
-See `../firmware/platformio/govee-cyd-pio/src/webui.cpp` for a full working example.
+See [DPX_CYD_TEMP](https://github.com/dubpixel/DPX_CYD_TEMP) `firmware/platformio/govee-cyd-pio/src/webui.cpp` for a full working example.
+
+## Staying Up for Weeks
+
+A CYD running BLE + Wi-Fi + TLS has ~45 KB of heap to work with once a TLS
+session is up. Everything below took a real unit off the network; the full
+stories are AGENTS.md gotchas 7-12.
+
+| Do this | Because |
+|---|---|
+| Watch `maxblk` in the `[ALIVE]` line, not just `heap` | Fragmentation kills TLS and NimBLE allocations while free heap still looks fine |
+| `scan->setMaxResults(0)` + ignore-list non-target adverts | NimBLE otherwise keeps every device heard on the heap → `bad_alloc` abort after hours |
+| Set `HEAP_RESERVE_BYTES` to 36 KB when you add TLS; release before `connect()` | A TLS session needs ~35 KB, much of it contiguous |
+| One TLS client at a time | Two don't fit; pause MQTT during HTTPS |
+| Stream big responses, don't build `String`s | One 8 KB debug endpoint fragmented a unit into a crash |
+| Network watchdog via `healthDeepReset()`, armed from boot | A wedged radio survives `ESP.restart()`; only a power-down clears it |
+| BLE scan duty ≈ 30%, slower while the softAP is up | BLE and Wi-Fi share one radio |
+| MQTT keepalive 60 s (`MQTT_KEEPALIVE_S`) | PubSubClient's 15 s default drops you every 15-70 min |
 
 ## Other Customizations
 
@@ -247,6 +284,10 @@ in this template; this is for when you refactor it.
 1. Serial should show `[DISP] Backlight OK` — if not, init failed earlier
 2. Confirm `displaySetBrightness(255)` is being reached in `displayInit()`
 3. Check `TFT_BL` in `platformio.ini` — GPIO 21 standard, some boards 27 or 32
+
+### Windows: weird "No such file" errors on files that exist
+The toolchain hits Windows' 260-char path limit. Build from a short path such
+as `C:\pio\myproj`, not from inside Google Drive / OneDrive / Documents.
 
 ### "Could not find COM port"
 - Check USB cable goes into **data port** (not power-only)
@@ -294,13 +335,13 @@ in this template; this is for when you refactor it.
    - Add AsyncWebServer dependency to `platformio.ini`
    - Create `src/webui.cpp` and `include/webui.h`
    - Call `webuiInit()` and `webuiUpdate()` from `main.cpp`
-5. **Reference full example**: See `../firmware/platformio/govee-cyd-pio/` for complete BLE + WiFi + Web UI implementation
+5. **Reference full example**: See [dubpixel/DPX_CYD_TEMP](https://github.com/dubpixel/DPX_CYD_TEMP) for a complete BLE + WiFi + MQTT + Web UI implementation
 6. **Learn TFT_eSPI**: https://github.com/Bodmer/TFT_eSPI/wiki
 
 ## Tested With
 
 - PlatformIO CLI 6.1+
-- ESP32 Arduino Core 2.0.18+
+- `platformio/espressif32 @ 6.5.0` (Arduino-ESP32 2.0.14)
 - TFT_eSPI 2.5.33
 - macOS, Linux (Windows should work, untested)
 
@@ -327,7 +368,8 @@ rotation flag, SPIFFS two-stage fix) were found the hard way on real hardware.
 
 ### Also referenced
 - **TFT_eSPI**: https://github.com/Bodmer/TFT_eSPI/wiki
-- **Govee Display example** (full BLE + WiFi + web UI on CYD): see `govee-cyd-pio/`
+- **Govee Display example** (full BLE + WiFi + MQTT/TLS + web UI on CYD):
+  [dubpixel/DPX_CYD_TEMP](https://github.com/dubpixel/DPX_CYD_TEMP)
 
 ---
 

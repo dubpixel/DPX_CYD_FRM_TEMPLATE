@@ -95,6 +95,54 @@
 #define VIEW_W          320
 #define VIEW_H          240
 
+// ─── Onboard extras (same on every ESP32-2432S028 variant seen so far) ──────────
+// Not used by the template; here so nobody has to go hunting for them.
+#define LED_R_PIN        4      // RGB LED, ACTIVE LOW (write LOW = on)
+#define LED_G_PIN       16      //   wire it up early as a liveness light you
+#define LED_B_PIN       17      //   can see across the room with no serial
+#define SD_CS_PIN        5      // microSD -- DOES share the display's VSPI bus
+#define LDR_PIN         34      // light sensor, input-only, analogRead()
+// Speaker: 2-pin 1.25 mm JST marked SPEAK, driven by an onboard class-D amp
+// (SC8002B / 8002A) whose input is GPIO 26 -- also ESP32 DAC channel 2. So
+// ledcWriteTone() on an LEDC channel gives square-wave tones, and dacWrite()
+// gives arbitrary waveforms (samples, synth). Use LEDC channel 1+; channel 0
+// is the backlight. Hold the pin LOW when idle or the amp hums. Tested in
+// DPX_CYD_SPKRTESTR.
+#define SPEAKER_PIN     26
+
 // ─── Device Configuration ────────────────────────────────────────────────────────
 #define SERIAL_BAUD     115200
-#define FW_VERSION      "1.0.0"
+#define FW_VERSION      "0.2.0"     // keep in step with VERSION
+
+// ─── Runtime health (health.cpp) ─────────────────────────────────────────────────
+// [ALIVE] heartbeat period: uptime, heap, maxblk (largest free block), min-ever.
+#define HEARTBEAT_MS            10000
+
+// Network watchdog. Only acts when the caller says a network is configured.
+#define NET_WATCHDOG_MS         (10UL * 60 * 1000)   // offline this long after being online
+#define NET_WATCHDOG_BOOT_MS    (20UL * 60 * 1000)   // never online this long since boot
+
+// Bytes grabbed at boot and handed back right before a TLS connect. 0 = off.
+// Set to (36 * 1024) the day you add WiFiClientSecure / MQTTS / HTTPS.
+#define HEAP_RESERVE_BYTES      0
+
+// Nightly reboot hour (local, 0-23); -1 = off. TZ is a POSIX TZ string.
+#define NIGHTLY_REBOOT_HOUR     -1
+#define NIGHTLY_REBOOT_TZ       "PST8PDT,M3.2.0,M11.1.0"
+#define NIGHTLY_REBOOT_MIN_UP_MS     (60UL * 60 * 1000)        // never within 1 h of boot
+#define NIGHTLY_REBOOT_FALLBACK_MS   (25UL * 60 * 60 * 1000)   // no NTP: reboot at 25 h up
+
+// ─── BLE + Wi-Fi share ONE 2.4 GHz radio ─────────────────────────────────────────
+// Starting points proven on DPX_CYD_TEMP. NimBLE units are 0.625 ms.
+//   window/interval = BLE duty. Near 100% and Wi-Fi starves: web UI times out,
+//   STA drops. ~30% leaves Wi-Fi plenty and still catches 2 s advertisers.
+#define BLE_SCAN_INTERVAL_UNITS  160   // 100 ms
+#define BLE_SCAN_WINDOW_UNITS     48   //  30 ms -> 30% duty
+// While the softAP is up (phone trying to join for setup), back BLE right off
+// between scans or the join handshake never gets airtime.
+#define BLE_SCAN_INTERVAL_AP_MS  15000
+
+// MQTT keepalive. PubSubClient defaults to 15 s, which a busy loop() (BLE
+// scan, TLS work) misses often enough that the broker drops you every
+// 15-70 min. 60 s fixed it.
+#define MQTT_KEEPALIVE_S  60

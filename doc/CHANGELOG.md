@@ -6,6 +6,35 @@ Format: [Semantic Versioning](https://semver.org/) — `MAJOR.MINOR.PATCH`
 
 ---
 
+## [0.2.0] - 2026-12-08
+
+Field lessons from DPX_CYD_TEMP (Govee dashboard) 1.4 → 1.7.4 folded in.
+
+### Added
+- `include/health.h` / `src/health.cpp`: `[ALIVE]` heartbeat with heap,
+  largest free block (`maxblk`) and min-ever heap; reset reason at boot; `s`
+  serial status; network watchdog armed from boot that resets through
+  `esp_wifi_stop/deinit` + 1 s deep sleep (`healthDeepReset`); TLS heap
+  reserve (`healthReserveGrab/Release`); optional nightly reboot via NTP.
+  Inert until a project passes real network state into `healthUpdate()`.
+- `config.h`: onboard extras (RGB LED 4/16/17 active-low, SD CS 5, speaker
+  GPIO 26, LDR 34), health tunables, BLE scan duty-cycle and MQTT keepalive
+  starting points.
+- `doc/CYD_HARDWARE_NOTES.md`: board-level traps, with a new speaker section.
+- AGENTS.md runtime gotchas 7-12 (NimBLE result retention, heap
+  fragmentation vs TLS, wedged radio vs `ESP.restart()`, watchdog arming,
+  shared BLE/Wi-Fi radio, MQTT keepalive); Windows short-path note.
+- README: "Staying Up for Weeks", onboard extras, Windows troubleshooting.
+
+### Changed
+- `FW_VERSION` now matches `VERSION` (was 1.0.0 vs 0.1.0).
+- README references to the Govee example point at the DPX_CYD_TEMP repo
+  instead of a relative path that only existed inside that repo.
+- Pinned `platformio/espressif32 @ 6.5.0` (TLS-capable), flashing rule,
+  README onboarding (pending edits from 2026-12-07).
+
+---
+
 ## [0.1.0] - 2026-08-14
 
 ### Added

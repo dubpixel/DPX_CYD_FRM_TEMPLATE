@@ -9,7 +9,7 @@
 // File:         main.cpp
 // Purpose:      setup() / loop() orchestration. One file calls everything else;
 //               all subsystem logic lives in its own module.
-// Dependencies: display.cpp / display.h, config.h
+// Dependencies: display.cpp / display.h, health.cpp / health.h, config.h
 //
 // ================================================================================
 
@@ -35,6 +35,7 @@
 #include <SPI.h>
 #include "config.h"
 #include "display.h"
+#include "health.h"
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
@@ -42,6 +43,9 @@ void setup() {
 
   Serial.println("\n\n=== BOOT START ===");
   Serial.printf("FW Version: %s\n", FW_VERSION);
+  // Reset reason + heap reserve. FIRST, before anything allocates: the reserve
+  // only helps if it's taken while the heap is still one clean block.
+  healthBoot();
   Serial.flush();
 
   // ─── Display + Touch ──────────────────────────────────────────────────────
@@ -61,6 +65,14 @@ void setup() {
   Serial.flush();
   Serial.println("  BLE scanner would initialize here");
   Serial.println("  Add: #include <NimBLEDevice.h>, call bleInit()");
+  // When you write bleInit(), do these from day one (AGENTS.md gotcha 7):
+  //   scan->setMaxResults(0);   // else NimBLE keeps EVERY device heard on the
+  //                             // heap until the next scan -> bad_alloc abort
+  //   scan->setInterval(BLE_SCAN_INTERVAL_UNITS);
+  //   scan->setWindow(BLE_SCAN_WINDOW_UNITS);    // ~30% duty, Wi-Fi needs air
+  //   NimBLEDevice::addIgnored(addr) for adverts you know aren't yours, from
+  //   onResult(), so NimBLE stops allocating for them at all (bounded ring).
+  //   A scan watchdog: isScanning() has been seen to never go false.
   Serial.flush();
 
   // ─── WiFi (stub for now) ──────────────────────────────────────────────────
@@ -68,6 +80,9 @@ void setup() {
   Serial.flush();
   Serial.println("  WiFi / AsyncWebServer would initialize here");
   Serial.println("  Add: #include <AsyncWebServer.h>, call wifiInit()");
+  // When you write wifiInit(): call healthLogWifi() on connect and on every
+  // disconnect (with the event's reason code), and feed real "configured" /
+  // "online" into healthUpdate() below so the network watchdog can act.
   Serial.flush();
 
   Serial.println("\n=== BOOT SUCCESS ===\n");
@@ -77,6 +92,18 @@ void setup() {
 void loop() {
   static uint32_t lastDisplayUpdate = 0;
   uint32_t now = millis();
+
+  // Serial commands: 's' = full health status. Add your own here.
+  while (Serial.available()) {
+    if (Serial.read() == 's') healthPrintStatus();
+  }
+
+  // Heartbeat + network watchdog + optional nightly reboot.
+  // netConfigured / netOnline are false until you add networking -- then pass
+  // "have credentials" and "STA up AND app session (MQTT) connected".
+  const bool netConfigured = false;
+  const bool netOnline     = false;
+  healthUpdate(now, netConfigured, netOnline);
 
   // Process touch input
   if (displayHandleTouch()) {
